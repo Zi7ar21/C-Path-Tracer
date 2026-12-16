@@ -1,6 +1,7 @@
 // Include Standard Headers that we Need
 #include <stdio.h>
 #include <stdint.h>
+#include <stdlib.h>
 #include <math.h>
 
 // Include Custom Utilities
@@ -39,38 +40,6 @@
 
 // FBM Noise Octaves
 #define octaves 4U
-
-/*// Mandelbulb DE Parameters
-#define iterations 4U
-#define bailout 4.0f
-#define power 8.0f
-
-// Mandelbulb Distance Estimator
-// (Ported from:http://blog.hvidtfeldts.net/index.php/2011/09/distance-estimated-3d-fractals-v-the-mandelbulb-different-de-approximations/)
-float mandelbulb(vec3 pos){
-    if(vec3length(pos) > 1.5f){
-        return vec3length(pos)-1.35f;
-    }
-    vec3 z = float3(pos.x, pos.z, pos.y);
-    float dr = 1.0f;
-    float r = 0.0f;
-    for(unsigned int i = 0U; i < iterations; i++) {
-        r = vec3length(z);
-        if(r > bailout){break;}
-        // Convert to Polar Coordinates
-        float theta = acosf(z.z/r);
-        float phi = atan2f(z.y, z.x);
-        dr = powf(r, power-1.0f)*power*dr+1.0f;
-        // scale and rotate the point
-        float zr = powf(r, power);
-        theta = theta*power;
-        phi = phi*power;
-        // Convert back to cartesian coordinates
-        z = vec3Multf(float3(sinf(theta)*cosf(phi), sinf(phi)*sinf(theta), cosf(theta)), zr);
-        z = vec3Add(z, pos);
-    }
-    return 0.5f*logf(r)*r/dr;
-}*/
 
 // 3D FBM: https://www.shadertoy.com/view/3dSBRh
 float fbm(vec3 x){
@@ -120,22 +89,10 @@ vec3 calcNormal(vec3 p){
 
 // Material Lookup
 material getMaterial(vec3 pos, vec3 normal){
-    // Find the object the Ray collided with
-    //float DE0 = planetDE(pos);
-
-    // Return the nearest object's distance
-    //float minimumde = DE0;
-
-    // Return the corresponding material
-    // Planet
-    //if(minimumde == DE0){
     if(fbm(vec3Multf(normalize(pos), 2.0f))-0.025f < 0.0f){
         return mat(float3(0.8f, 0.8f, 1.0f), floatf3(0.4f), normal, 0.5f);
     }
     return mat(float3(0.6f, 1.0f, 0.6f), floatf3(0.8f), normal, 1.0f);
-
-    // Return the undefined material (shouldn't happen, only to be on the safe side)
-    return mat(floatf3(0.0f), normal, floatf3(0.0f), 0.0f);
 }
 
 // Light Distance Estimator
@@ -193,17 +150,25 @@ int main(){
     const unsigned int resolutionmax = max(resolutionx, resolutiony);
     unsigned int pixel = 0U;
     const vec2 resolutionxy = float2(resolutionx, resolutiony);
+    const size_t num_pixels = (size_t)resolutionx * (size_t)resolutiony;
     vec2 uv;
     vec3 raydir, normal, outCol;
 
-    // Image Buffers
-    vec3 pixels[resolutionx*resolutiony] = {floatf3(0.0f)};
-    uint8_t imageBuffer[resolutionx*resolutiony*3U] = {0U};
+    // Image Buffers on the heap
+    vec3 *pixels = malloc(num_pixels * sizeof(vec3));
+    uint8_t *imageBuffer = malloc(num_pixels * 3U * sizeof(uint8_t));
+    if(pixels == NULL || imageBuffer == NULL){
+        fprintf(stderr, "Error: failed to allocate image buffers\n");
+        free(pixels);
+        free(imageBuffer);
+        return 1;
+    }
 
     // Execute Rendering
     // Inverted Y, Because Targa Sucks...
     for(unsigned int y = resolutiony; y > 0U; y--){
     for(unsigned int x = 0U; x < resolutionx; x++){
+        outCol = floatf3(0.0f);
         // Monte-Carlo Sampling
         for(unsigned int sample = 0U; sample < samples; sample++){
             INIT_RNG;
@@ -225,7 +190,7 @@ int main(){
     }
 
     // Convert our High-Precision Float Buffer to Dumpable Bytes
-    for(pixel = 0U; pixel < resolutionx*resolutiony; pixel++){
+    for(pixel = 0U; pixel < num_pixels; pixel++){
         imageBuffer[pixel*3U   ] = clamp(round(pixels[pixel].z*255U), 0U, 255U);
         imageBuffer[pixel*3U+1U] = clamp(round(pixels[pixel].y*255U), 0U, 255U);
         imageBuffer[pixel*3U+2U] = clamp(round(pixels[pixel].x*255U), 0U, 255U);
@@ -254,8 +219,11 @@ int main(){
     write_header(header, imageFile);
 
     // Dump the Pixels to the File on the Disk
-    fwrite(imageBuffer, sizeof(uint8_t), sizeof(imageBuffer), imageFile);
+    fwrite(imageBuffer, sizeof(uint8_t), num_pixels * 3U, imageFile);
     fclose(imageFile);
+
+    free(imageBuffer);
+    free(pixels);
 
     // Print that the Program Finished
     printf("\rDone!\n");
